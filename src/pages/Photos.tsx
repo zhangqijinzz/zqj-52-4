@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { Upload, X, Users, MapPin, Calendar, BookOpen, Trash2 } from 'lucide-react';
+import { Upload, X, Users, MapPin, Calendar, BookOpen, Trash2, CheckCircle, AlertCircle, ImagePlus } from 'lucide-react';
 import Layout from '@/components/Layout';
 import PhotoCard from '@/components/PhotoCard';
 import { useStore } from '@/store/useStore';
@@ -14,6 +14,20 @@ interface PhotoFormData {
   dataUrl: string;
 }
 
+interface PendingPhoto {
+  id: string;
+  fileName: string;
+  dataUrl: string;
+  title: string;
+  year: string;
+  size: number;
+}
+
+interface BatchResult {
+  successCount: number;
+  failures: { id: string; fileName: string; reason: string }[];
+}
+
 const initialForm: PhotoFormData = {
   title: '',
   people: '',
@@ -23,6 +37,15 @@ const initialForm: PhotoFormData = {
   dataUrl: '',
 };
 
+const MAX_FILE_SIZE_MB = 3;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
 export default function Photos() {
   const { photos, addPhoto, updatePhoto, deletePhoto } = useStore();
   const [showModal, setShowModal] = useState(false);
@@ -30,16 +53,127 @@ export default function Photos() {
   const [formData, setFormData] = useState<PhotoFormData>(initialForm);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
+  const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      setFormData((prev) => ({ ...prev, dataUrl: result }));
-    };
-    reader.readAsDataURL(file);
+  const readFileAsDataUrl = (file: File): Promise<string> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (e) => resolve(e.target?.result as string);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    const newPending: PendingPhoto[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      if (!file.type.startsWith('image/')) continue;
+
+      try {
+        const dataUrl = await readFileAsDataUrl(file);
+        const tempId = `pending_${Date.now()}_${i}`;
+        newPending.push({
+          id: tempId,
+          fileName: file.name,
+          dataUrl,
+          title: '',
+          year: '',
+          size: file.size,
+        });
+      } catch (err) {
+        console.warn('Failed to read file:', file.name, err);
+      }
+    }
+
+    if (newPending.length > 0) {
+      setPendingPhotos(newPending);
+      setBatchResult(null);
+      setShowBatchModal(true);
+    }
+
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const updatePendingPhoto = (id: string, updates: Partial<PendingPhoto>) => {
+    setPendingPhotos((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
+    );
+  };
+
+  const removePendingPhoto = (id: string) => {
+    setPendingPhotos((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const addMorePhotos = () => {
+    fileInputRef.current?.click();
+  };
+
+  const handleBatchSubmit = async () => {
+    if (pendingPhotos.length === 0 || isSubmitting) return;
+
+    setIsSubmitting(true);
+    const successes: string[] = [];
+    const failures: { id: string; fileName: string; reason: string }[] = [];
+
+    for (const photo of pendingPhotos) {
+      const title = photo.title.trim() || photo.fileName.replace(/\.[^.]+$/, '');
+
+      const success = addPhoto({
+        dataUrl: photo.dataUrl,
+        title,
+        people: '',
+        location: '',
+        year: photo.year,
+        story: '',
+      });
+
+      if (success) {
+        successes.push(photo.id);
+      } else {
+        failures.push({
+          id: photo.id,
+          fileName: photo.fileName,
+          reason: '存储空间不足，照片过大无法保存',
+        });
+      }
+    }
+
+    setBatchResult({
+      successCount: successes.length,
+      failures,
+    });
+
+    const remaining = pendingPhotos.filter((p) =>
+      failures.some((f) => f.id === p.id)
+    );
+    setPendingPhotos(remaining);
+    setIsSubmitting(false);
+  };
+
+  const closeBatchModal = () => {
+    if (isSubmitting) return;
+    if (pendingPhotos.length > 0 && !batchResult) {
+      if (!confirm('确定要取消吗？已填写的信息将会丢失。')) {
+        return;
+      }
+    }
+    setShowBatchModal(false);
+    setPendingPhotos([]);
+    setBatchResult(null);
+  };
+
+  const handleUploadClick = () => {
+    fileInputRef.current?.click();
   };
 
   const openAddModal = () => {
@@ -89,10 +223,6 @@ export default function Photos() {
     }
   };
 
-  const handleUploadClick = () => {
-    fileInputRef.current?.click();
-  };
-
   return (
     <Layout title="照片配文">
       <div className="container mx-auto px-4 py-8">
@@ -103,9 +233,9 @@ export default function Photos() {
           <p className="text-brown-500">为老照片添加故事，让影像不再沉默</p>
         </div>
 
-        <div className="flex justify-center mb-10">
+        <div className="flex justify-center gap-3 mb-10">
           <button
-            onClick={openAddModal}
+            onClick={handleUploadClick}
             className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-rose-500 to-pink-500 text-white rounded-xl font-medium shadow-md hover:shadow-lg hover:from-rose-600 hover:to-pink-600 transition-all"
           >
             <Upload className="w-5 h-5" />
@@ -138,9 +268,178 @@ export default function Photos() {
         ref={fileInputRef}
         type="file"
         accept="image/*"
+        multiple
         onChange={handleFileChange}
         className="hidden"
       />
+
+      {showBatchModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fade-in">
+          <div className="bg-paper rounded-3xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl animate-slide-up">
+            <div className="flex items-center justify-between px-6 py-5 border-b border-brown-100">
+              <div>
+                <h3 className="font-serif text-xl font-semibold text-brown-800">
+                  批量上传照片
+                </h3>
+                <p className="text-sm text-brown-400 mt-1">
+                  共 {pendingPhotos.length} 张照片，快速填写标题和年份后提交
+                </p>
+              </div>
+              <button
+                onClick={closeBatchModal}
+                disabled={isSubmitting}
+                className="p-2 -mr-2 rounded-lg hover:bg-brown-100 text-brown-400 transition-colors disabled:opacity-50"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {batchResult && (
+              <div className="mx-6 mt-4 p-4 rounded-xl bg-brown-50 border border-brown-200">
+                {batchResult.successCount > 0 && (
+                  <div className="flex items-center gap-2 text-emerald-600 mb-2">
+                    <CheckCircle className="w-5 h-5" />
+                    <span className="font-medium">{batchResult.successCount} 张照片保存成功</span>
+                  </div>
+                )}
+                {batchResult.failures.length > 0 && (
+                  <div>
+                    <div className="flex items-center gap-2 text-red-500 mb-2">
+                      <AlertCircle className="w-5 h-5" />
+                      <span className="font-medium">{batchResult.failures.length} 张照片保存失败</span>
+                    </div>
+                    <ul className="text-sm text-brown-500 space-y-1">
+                      {batchResult.failures.map((f) => (
+                        <li key={f.id} className="flex gap-2">
+                          <span className="text-brown-600">{f.fileName}</span>
+                          <span>— {f.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="text-xs text-brown-400 mt-2">
+                      失败的照片仍在下方，您可以删除后重试，或关闭窗口结束上传。
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="flex-1 overflow-y-auto p-6">
+              {pendingPhotos.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-brown-400">
+                  <CheckCircle className="w-16 h-16 mb-3 text-emerald-400" />
+                  <p className="font-medium text-brown-600">全部照片已处理完成</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
+                  {pendingPhotos.map((photo, index) => (
+                    <div
+                      key={photo.id}
+                      className="bg-white rounded-2xl overflow-hidden border border-brown-200 shadow-sm"
+                    >
+                      <div className="relative aspect-square bg-brown-50">
+                        <img
+                          src={photo.dataUrl}
+                          alt={photo.fileName}
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute top-2 left-2 px-2 py-0.5 bg-brown-900/70 text-white text-xs rounded-md">
+                          #{index + 1}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removePendingPhoto(photo.id)}
+                          disabled={isSubmitting}
+                          className="absolute top-2 right-2 p-1.5 bg-red-500/90 text-white rounded-lg hover:bg-red-600 transition-colors disabled:opacity-50"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                        {photo.size > MAX_FILE_SIZE_BYTES && (
+                          <div className="absolute bottom-2 left-2 right-2 px-2 py-1 bg-amber-500/90 text-white text-xs rounded-md flex items-center gap-1">
+                            <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                            <span>文件较大 ({formatFileSize(photo.size)})</span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-3 space-y-2">
+                        <div>
+                          <label className="block text-xs font-medium text-brown-600 mb-1">
+                            标题
+                          </label>
+                          <input
+                            type="text"
+                            placeholder={photo.fileName.replace(/\.[^.]+$/, '')}
+                            value={photo.title}
+                            onChange={(e) =>
+                              updatePendingPhoto(photo.id, { title: e.target.value })
+                            }
+                            disabled={isSubmitting}
+                            className="w-full px-3 py-1.5 text-sm rounded-lg border border-brown-200 text-brown-700 bg-white focus:outline-none focus:ring-2 focus:ring-brown-300 focus:border-transparent disabled:bg-brown-50 disabled:text-brown-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-brown-600 mb-1">
+                            <Calendar className="w-3.5 h-3.5 inline mr-1" />
+                            年份
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="如：1990"
+                            value={photo.year}
+                            onChange={(e) =>
+                              updatePendingPhoto(photo.id, { year: e.target.value })
+                            }
+                            disabled={isSubmitting}
+                            className="w-full px-3 py-1.5 text-sm rounded-lg border border-brown-200 text-brown-700 bg-white focus:outline-none focus:ring-2 focus:ring-brown-300 focus:border-transparent disabled:bg-brown-50 disabled:text-brown-400"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+
+                  <button
+                    type="button"
+                    onClick={addMorePhotos}
+                    disabled={isSubmitting}
+                    className="aspect-square bg-brown-50 rounded-2xl border-2 border-dashed border-brown-200 flex flex-col items-center justify-center gap-2 text-brown-400 hover:bg-brown-100 hover:border-brown-300 transition-colors disabled:opacity-50"
+                  >
+                    <ImagePlus className="w-8 h-8" />
+                    <span className="text-sm font-medium">添加更多</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-brown-100 flex items-center justify-between">
+              <div className="text-sm text-brown-400">
+                {pendingPhotos.length > 0
+                  ? `已选择 ${pendingPhotos.length} 张照片`
+                  : ''}
+              </div>
+              <div className="flex gap-3">
+                <button
+                  type="button"
+                  onClick={closeBatchModal}
+                  disabled={isSubmitting}
+                  className="px-5 py-2.5 rounded-xl border border-brown-200 text-brown-600 font-medium hover:bg-brown-50 transition-colors disabled:opacity-50"
+                >
+                  {batchResult ? '关闭' : '取消'}
+                </button>
+                {pendingPhotos.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleBatchSubmit}
+                    disabled={isSubmitting}
+                    className="px-5 py-2.5 rounded-xl bg-brown-500 text-white font-medium hover:bg-brown-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {isSubmitting ? '保存中...' : `保存全部 (${pendingPhotos.length})`}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm animate-fade-in">

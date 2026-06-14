@@ -20,9 +20,9 @@ interface AppState {
   updateTimelineEvent: (id: string, updates: Partial<TimelineEvent>) => void;
   deleteTimelineEvent: (id: string) => void;
 
-  addPhoto: (photo: Omit<Photo, 'id' | 'createdAt'>) => void;
-  updatePhoto: (id: string, updates: Partial<Photo>) => void;
-  deletePhoto: (id: string) => void;
+  addPhoto: (photo: Omit<Photo, 'id' | 'createdAt'>) => boolean;
+  updatePhoto: (id: string, updates: Partial<Photo>) => boolean;
+  deletePhoto: (id: string) => boolean;
 
   getQuestions: () => typeof questions;
 }
@@ -114,29 +114,50 @@ export const useStore = create<AppState>((set) => ({
       id: generateId(),
       createdAt: Date.now(),
     };
+    let success = false;
     set((state) => {
       const photos = [newPhoto, ...state.photos];
-      storage.set('photos', photos);
-      return { photos };
+      const saved = storage.set('photos', photos);
+      if (saved) {
+        success = true;
+        return { photos };
+      }
+      success = false;
+      return state;
     });
+    return success;
   },
 
   updatePhoto: (id, updates) => {
+    let success = false;
     set((state) => {
       const photos = state.photos.map((p) =>
         p.id === id ? { ...p, ...updates } : p
       );
-      storage.set('photos', photos);
-      return { photos };
+      const saved = storage.set('photos', photos);
+      if (saved) {
+        success = true;
+        return { photos };
+      }
+      success = false;
+      return state;
     });
+    return success;
   },
 
   deletePhoto: (id) => {
+    let success = false;
     set((state) => {
       const photos = state.photos.filter((p) => p.id !== id);
-      storage.set('photos', photos);
-      return { photos };
+      const saved = storage.set('photos', photos);
+      if (saved) {
+        success = true;
+        return { photos };
+      }
+      success = false;
+      return state;
     });
+    return success;
   },
 
   getQuestions: () => questions,

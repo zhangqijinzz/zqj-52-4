@@ -11,11 +11,13 @@ export const storage = {
     }
   },
 
-  set<T>(key: string, value: T): void {
+  set<T>(key: string, value: T): boolean {
     try {
       localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+      return true;
     } catch (e) {
       console.warn('Storage save failed:', e);
+      return false;
     }
   },
 
