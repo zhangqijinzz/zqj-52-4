@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Upload, X, Users, MapPin, Calendar, BookOpen, Trash2, CheckCircle, AlertCircle, ImagePlus } from 'lucide-react';
 import Layout from '@/components/Layout';
 import PhotoCard from '@/components/PhotoCard';
@@ -51,12 +51,13 @@ export default function Photos() {
   const [showModal, setShowModal] = useState(false);
   const [editingPhoto, setEditingPhoto] = useState<Photo | null>(null);
   const [formData, setFormData] = useState<PhotoFormData>(initialForm);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [pendingPhotos, setPendingPhotos] = useState<PendingPhoto[]>([]);
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [batchResult, setBatchResult] = useState<BatchResult | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const batchFileInputRef = useRef<HTMLInputElement>(null);
+  const singleFileInputRef = useRef<HTMLInputElement>(null);
 
   const readFileAsDataUrl = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -67,7 +68,7 @@ export default function Photos() {
     });
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleBatchFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
@@ -94,13 +95,33 @@ export default function Photos() {
     }
 
     if (newPending.length > 0) {
-      setPendingPhotos(newPending);
+      if (pendingPhotos.length > 0) {
+        setPendingPhotos((prev) => [...prev, ...newPending]);
+      } else {
+        setPendingPhotos(newPending);
+      }
       setBatchResult(null);
       setShowBatchModal(true);
     }
 
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+    if (batchFileInputRef.current) {
+      batchFileInputRef.current.value = '';
+    }
+  };
+
+  const handleSingleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      setFormData((prev) => ({ ...prev, dataUrl }));
+    } catch (err) {
+      console.warn('Failed to read file:', file.name, err);
+    }
+
+    if (singleFileInputRef.current) {
+      singleFileInputRef.current.value = '';
     }
   };
 
@@ -115,7 +136,7 @@ export default function Photos() {
   };
 
   const addMorePhotos = () => {
-    fileInputRef.current?.click();
+    batchFileInputRef.current?.click();
   };
 
   const handleBatchSubmit = async () => {
@@ -173,8 +194,22 @@ export default function Photos() {
   };
 
   const handleUploadClick = () => {
-    fileInputRef.current?.click();
+    batchFileInputRef.current?.click();
   };
+
+  const handleSingleUploadClick = () => {
+    singleFileInputRef.current?.click();
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && showBatchModal && !isSubmitting) {
+        closeBatchModal();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showBatchModal, isSubmitting]);
 
   const openAddModal = () => {
     setEditingPhoto(null);
@@ -211,8 +246,8 @@ export default function Photos() {
 
     setShowModal(false);
     setFormData(initialForm);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
+    if (singleFileInputRef.current) {
+      singleFileInputRef.current.value = '';
     }
   };
 
@@ -233,13 +268,20 @@ export default function Photos() {
           <p className="text-brown-500">为老照片添加故事，让影像不再沉默</p>
         </div>
 
-        <div className="flex justify-center gap-3 mb-10">
+        <div className="flex flex-col sm:flex-row justify-center gap-3 mb-10">
           <button
-            onClick={handleUploadClick}
-            className="inline-flex items-center gap-2 px-6 py-3 bg-gradient-to-r from-rose-500 to-pink-500 text-white rounded-xl font-medium shadow-md hover:shadow-lg hover:from-rose-600 hover:to-pink-600 transition-all"
+            onClick={openAddModal}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-rose-500 to-pink-500 text-white rounded-xl font-medium shadow-md hover:shadow-lg hover:from-rose-600 hover:to-pink-600 transition-all"
           >
             <Upload className="w-5 h-5" />
-            上传照片
+            单张上传
+          </button>
+          <button
+            onClick={handleUploadClick}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-white text-brown-700 rounded-xl font-medium shadow-md hover:shadow-lg border border-brown-200 hover:border-brown-300 transition-all"
+          >
+            <ImagePlus className="w-5 h-5" />
+            批量上传
           </button>
         </div>
 
@@ -265,11 +307,18 @@ export default function Photos() {
       </div>
 
       <input
-        ref={fileInputRef}
+        ref={batchFileInputRef}
         type="file"
         accept="image/*"
         multiple
-        onChange={handleFileChange}
+        onChange={handleBatchFileChange}
+        className="hidden"
+      />
+      <input
+        ref={singleFileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleSingleFileChange}
         className="hidden"
       />
 
@@ -460,7 +509,7 @@ export default function Photos() {
               <form onSubmit={handleSubmit} className="space-y-4">
                 {!formData.dataUrl ? (
                   <div
-                    onClick={handleUploadClick}
+                    onClick={handleSingleUploadClick}
                     className="w-full aspect-video bg-brown-50 rounded-2xl border-2 border-dashed border-brown-200 flex flex-col items-center justify-center cursor-pointer hover:bg-brown-100 transition-colors"
                   >
                     <Upload className="w-12 h-12 text-brown-300 mb-3" />
@@ -476,7 +525,7 @@ export default function Photos() {
                     />
                     <button
                       type="button"
-                      onClick={handleUploadClick}
+                      onClick={handleSingleUploadClick}
                       className="absolute top-3 right-3 px-3 py-1.5 bg-brown-900/70 backdrop-blur-sm text-white text-xs font-medium rounded-full hover:bg-brown-900 transition-colors"
                     >
                       重新上传
